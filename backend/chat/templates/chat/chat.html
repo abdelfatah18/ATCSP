@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>خدمة العملاء</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --ink:#1f2937; --mute:#6b7280; --brand:#e60000;
+          --me:#e60000; --me-ink:#fff; --bot:#eef0f3; --agent:#e6f4ea; --line:#e5e7eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111827; --card:#1f2937; --ink:#f3f4f6; --mute:#9ca3af; --bot:#374151; --agent:#1f4d36; --line:#374151; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,"Segoe UI",Tahoma,sans-serif; }
+  .wrap { max-width:640px; margin:0 auto; min-height:100dvh; display:flex; flex-direction:column; padding:0 16px; }
+  header { padding:14px 0; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  header h1 { font-size:18px; margin:0; }
+  #status { font-size:13px; color:var(--mute); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  #login { margin-top:12vh; display:grid; gap:10px; }
+  input, button { font:inherit; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  button { background:var(--brand); color:#fff; border:0; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--mute); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  #chat { flex:1; display:none; flex-direction:column; min-height:0; padding-bottom:12px; }
+  #log { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:6px 0 12px; }
+  .msg { max-width:82%; padding:9px 13px; border-radius:14px; white-space:pre-wrap; word-break:break-word; }
+  .user { align-self:flex-start; background:var(--me); color:var(--me-ink); }
+  .ai { align-self:flex-end; background:var(--bot); }
+  .agent { align-self:flex-end; background:var(--agent); }
+  .who { display:block; font-size:11px; color:var(--mute); margin-bottom:2px; }
+  .note { align-self:center; font-size:13px; color:var(--mute); }
+  #composer { display:flex; gap:8px; position:sticky; bottom:0; padding-bottom:12px; background:var(--bg); }
+  #composer input { flex:1; }
+  .err { color:#b91c1c; font-size:14px; min-height:20px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>خدمة العملاء</h1>
+    <span id="status"></span>
+  </header>
+
+  <form id="login" class="card">
+    <input id="u" placeholder="اسم المستخدم" autocomplete="username" required>
+    <input id="p" type="password" placeholder="كلمة المرور" autocomplete="current-password" required>
+    <button>دخول</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+
+  <section id="chat">
+    <div id="log" aria-live="polite"></div>
+    <form id="composer">
+      <input id="text" placeholder="اكتب رسالتك..." autocomplete="off" required>
+      <button id="send">إرسال</button>
+      <button type="button" class="ghost" id="end">إنهاء</button>
+    </form>
+    <div class="err" id="chatErr"></div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = "/api";
+let sessionId = null, lastId = 0, poll = null;
+const seen = new Set();
+const pending = [];   // optimistic user bubbles waiting for the server copy
+
+function csrf() {
+  const m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+async function api(path, method = "GET", body) {
+  const res = await fetch(API + path, {
+    method,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  return { ok: res.ok, status: res.status, data };
+}
+function add(sender, text, id) {
+  if (id) {
+    if (seen.has(id)) return;
+    seen.add(id); lastId = Math.max(lastId, id);
+    if (sender === "user" && pending.length) pending.shift().remove();
+  }
+  const el = document.createElement("div");
+  if (sender === "note") { el.className = "note"; el.textContent = text; }
+  else {
+    el.className = "msg " + sender;
+    if (sender === "agent") { const w = document.createElement("span"); w.className = "who"; w.textContent = "موظف خدمة العملاء"; el.appendChild(w); }
+    el.appendChild(document.createTextNode(text));
+  }
+  $("log").appendChild(el);
+  if (!id && sender === "user") pending.push(el);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function setStatus(d) {
+  $("status").textContent = d.status === "closed" ? "المحادثة انتهت"
+    : d.agent_assigned ? "مع موظف خدمة عملاء"
+    : d.status === "waiting" ? (d.handoff ? "في انتظار موظف..." : "في قائمة الانتظار...") : "متصل";
+  $("send").disabled = d.status === "closed";
+}
+async function refresh() {
+  if (!sessionId) return;
+  const r = await api(`/chat/sessions/${sessionId}/messages/?after=${lastId}`);
+  if (!r.ok) return;
+  r.data.messages.forEach(m => add(m.sender, m.content, m.id));
+  setStatus(r.data);
+  if (r.data.status === "closed") { clearInterval(poll); add("note", "انتهت المحادثة."); }
+}
+async function startChat() {
+  const r = await api("/chat/start/", "POST");
+  if (!r.ok) { $("chatErr").textContent = r.data.error || "تعذر بدء المحادثة"; return; }
+  sessionId = r.data.session_id;
+  if (r.data.status === "waiting") add("note", "كل الخطوط مشغولة، هتتحول لك المحادثة أول ما يبقى في مكان.");
+  await refresh();
+  poll = setInterval(refresh, 3000);
+}
+$("login").addEventListener("submit", async e => {
+  e.preventDefault();
+  const r = await api("/users/login/", "POST", { username: $("u").value, password: $("p").value });
+  if (!r.data.success) { $("loginErr").textContent = "بيانات الدخول غلط"; return; }
+  $("login").style.display = "none"; $("chat").style.display = "flex";
+  startChat();
+});
+$("composer").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || !sessionId) return;
+  $("text").value = ""; $("chatErr").textContent = ""; $("send").disabled = true;
+  add("user", text);                       // optimistic; server copy is deduped by polling
+  const r = await api("/chat/send/", "POST", { session_id: sessionId, message: text });
+  $("send").disabled = false;
+  if (!r.ok) { $("chatErr").textContent = r.data.error || "حصلت مشكلة، جرّب تاني"; return; }
+  await refresh();
+});
+$("end").addEventListener("click", async () => {
+  if (!sessionId || !confirm("تنهي المحادثة؟")) return;
+  await api(`/chat/sessions/${sessionId}/close/`, "POST");
+  await refresh();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,79 @@
+from django.urls import path
+
+from .views import (
+    AgentReplyAPIView,
+    start_chat,
+    sessions,
+    SendMessageAPIView,
+    AgentQueueAPIView,
+    AgentMyChatsAPIView,
+    AgentClaimChatAPIView,
+    AgentCloseChatAPIView,
+    SessionMessagesAPIView,
+    CustomerCloseChatAPIView,
+    AgentSessionMessagesAPIView,
+    chat_page,
+)
+
+urlpatterns = [
+    path(
+        "",
+        chat_page,
+        name="chat_page",
+    ),
+    path(
+        "sessions/<int:session_id>/messages/",
+        SessionMessagesAPIView.as_view(),
+        name="session_messages",
+    ),
+    path(
+        "agent/chats/<int:session_id>/messages/",
+        AgentSessionMessagesAPIView.as_view(),
+        name="agent_chat_messages",
+    ),
+    path(
+        "sessions/<int:session_id>/close/",
+        CustomerCloseChatAPIView.as_view(),
+        name="customer_close_chat",
+    ),
+    path(
+        "start/",
+        start_chat,
+        name="start_chat",
+    ),
+    path(
+        "sessions/",
+        sessions,
+        name="chat_sessions",
+    ),
+    path(
+        "send/",
+        SendMessageAPIView.as_view(),
+        name="send_message",
+    ),
+    path(
+        "agent/queue/",
+        AgentQueueAPIView.as_view(),
+        name="agent_queue",
+    ),
+    path(
+        "agent/my-chats/",
+        AgentMyChatsAPIView.as_view(),
+        name="agent_my_chats",
+    ),
+    path(
+        "agent/chats/<int:session_id>/claim/",
+        AgentClaimChatAPIView.as_view(),
+        name="agent_claim_chat",
+    ),
+    path(
+        "agent/chats/<int:session_id>/close/",
+        AgentCloseChatAPIView.as_view(),
+        name="agent_close_chat",
+    ),
+    path(
+    "agent/chats/<int:session_id>/reply/",
+    AgentReplyAPIView.as_view(),
+    name="agent_reply",
+),
+]
